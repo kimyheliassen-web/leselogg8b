@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="nb">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Digital leselogg – elev + lærer</title>
+  <meta name="description" content="Leselogg med elevnavn, lærer-PIN og Google Sheets-integrasjon.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root { --bg1:#0b1020; --bg2:#1b2653; }
+    html{ font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; }
+    body{ background: radial-gradient(1200px 800px at 20% -10%, var(--bg2) 0%, var(--bg1) 55%), var(--bg1); color:#fff; }
+    .glass{ backdrop-filter: blur(10px); background: rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); }
+    .btn{ padding:.55rem 1rem; border-radius:14px; font-weight:600; }
+    .btn-primary{ color:#fff; background:linear-gradient(90deg,#60a5fa,#22d3ee); }
+    .btn-ghost{ color:rgba(255,255,255,.9); border:1px solid rgba(255,255,255,.16); }
+    .muted{ color:rgba(255,255,255,.75) }
+    .kpi{ font-size:1.6rem; font-weight:800 }
+    .hero{ position:relative; overflow:hidden; }
+    .hero::before{ content:""; position:absolute; inset:-10px; opacity:.22; background:url('https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1600&q=80') center/cover no-repeat; filter:saturate(1.1) brightness(.9) }
+    .modal{ position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:1rem }
+    tbody tr td{ transition: background .2s ease; }
+    tbody tr:hover td{ background: rgba(255,255,255,.08) !important; }
+    a.link{ text-decoration:underline }
+  </style>
+</head>
+<body class="text-white/90">
+  <header class="hero">
+    <div class="relative max-w-6xl mx-auto px-4 pt-10 pb-8">
+      <div class="flex items-center justify-between">
+        <h1 class="text-3xl font-bold">📚 Digital leselogg</h1>
+        <div class="flex gap-2">
+          <button id="helpBtn" class="btn btn-ghost">Hjelp</button>
+          <button id="resetBtn" class="btn btn-ghost" title="Nullstill lokale data">Nullstill</button>
+        </div>
+      </div>
+      <p class="muted mt-2">Elever registrerer <strong>navn</strong> + <strong>antall sider</strong>. Lærer kan se klasserapport låst med PIN.</p>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 pb-20">
+    <!-- Elev: navnefelt (lagres lokalt) + registrering -->
+    <section class="glass rounded-2xl p-5 mt-4">
+      <h2 class="font-semibold mb-3">Elev</h2>
+      <div class="grid md:grid-cols-3 gap-4 items-end">
+        <div>
+          <label class="block text-sm muted">Navn (fornavn + etternavn)</label>
+          <input id="nameInput" type="text" placeholder="Ola Nordmann" class="w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10 focus:outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm muted">Dato</label>
+          <input id="dateInput" type="date" class="w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10 focus:outline-none" />
+        </div>
+        <div>
+          <label class="block text-sm muted">Antall sider</label>
+          <input id="pagesInput" type="number" min="0" step="1" placeholder="0" class="w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10 focus:outline-none" />
+        </div>
+      </div>
+      <div class="mt-3 flex gap-3">
+        <button id="saveNameBtn" class="btn btn-ghost">Lagre navn</button>
+        <button id="addBtn" class="btn btn-primary">Registrer økt</button>
+        <span class="muted text-sm">Navn lagres <em>kun</em> lokalt og sendes til lærer-arket når du trykker «Send mine tall».</span>
+      </div>
+    </section>
+
+    <!-- KPI -->
+    <section class="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
+      <div class="glass rounded-2xl p-4"><div class="muted text-sm">Totalt (i år)</div><div id="kpiYear" class="kpi">0</div></div>
+      <div class="glass rounded-2xl p-4"><div class="muted text-sm">Denne måneden</div><div id="kpiMonth" class="kpi">0</div></div>
+      <div class="glass rounded-2xl p-4"><div class="muted text-sm">Denne uken</div><div id="kpiWeek" class="kpi">0</div></div>
+      <div class="glass rounded-2xl p-4"><div class="muted text-sm">Økter</div><div id="kpiSessions" class="kpi">0</div></div>
+    </section>
+
+    <!-- Tabell elev -->
+    <section class="glass rounded-2xl p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-semibold">Mine registreringer</h3>
+        <div class="flex gap-2">
+          <button id="exportBtn" class="btn btn-ghost">Eksporter CSV</button>
+          <label class="btn btn-ghost cursor-pointer">Importer CSV<input id="importInput" type="file" accept=".csv" class="hidden" /></label>
+        </div>
+      </div>
+      <div class="overflow-auto">
+        <table class="w-full text-left border-separate" style="border-spacing:0 8px">
+          <thead>
+            <tr class="text-sm text-white/70">
+              <th class="px-3 py-2">Dato</th>
+              <th class="px-3 py-2">Uke</th>
+              <th class="px-3 py-2">Måned</th>
+              <th class="px-3 py-2">Sider</th>
+              <th class="px-3 py-2 text-right">Slett</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Lærer: klassetotal og elevliste (låst med PIN) -->
+    <section class="glass rounded-2xl p-5 mt-6">
+      <h2 class="font-semibold">Lærer</h2>
+      <p class="muted text-sm mb-3">Legg inn Google Apps Script URL for lagring/henting. Elevene kan sende egne tall; kun lærer kan hente elevliste via PIN.</p>
+      <div class="grid md:grid-cols-3 gap-3 items-end">
+        <div class="md:col-span-2">
+          <label class="block text-sm muted">Web App URL (Apps Script)</label>
+          <input id="endpointInput" type="url" placeholder="https://script.google.com/macros/s/…/exec" class="w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10 focus:outline-none" />
+        </div>
+        <div>
+          <button id="saveEndpointBtn" class="btn btn-ghost w-full">Lagre endepunkt</button>
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="pushBtn" class="btn btn-primary">Send mine tall</button>
+        <button id="pullTotalBtn" class="btn btn-ghost">Hent klassetotal</button>
+        <span class="muted">Klassetotal (i år): <strong id="classYear">—</strong></span>
+      </div>
+
+      <div class="mt-6 p-4 bg-white/5 rounded-xl border border-white/10">
+        <div class="grid md:grid-cols-3 gap-3 items-end">
+          <div>
+            <label class="block text-sm muted">Lærer-PIN (settes i skriptet)</label>
+            <input id="adminPinInput" type="password" placeholder="f.eks. 1234" class="w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-sm muted">År</label>
+            <input id="adminYearInput" type="number" class="w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10" />
+          </div>
+          <div>
+            <button id="adminFetchBtn" class="btn btn-primary w-full">Hent elevliste</button>
+          </div>
+        </div>
+        <div class="flex gap-2 mt-3">
+          <button id="adminExportBtn" class="btn btn-ghost">Last ned CSV</button>
+        </div>
+        <div class="overflow-auto mt-3">
+          <table class="w-full text-left border-separate" style="border-spacing:0 8px">
+            <thead>
+              <tr class="text-sm text-white/70">
+                <th class="px-3 py-2">Elev</th>
+                <th class="px-3 py-2">Økter</th>
+                <th class="px-3 py-2">Sider (år)</th>
+              </tr>
+            </thead>
+            <tbody id="adminTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hjelp -->
+    <section id="helpPanel" class="hidden mt-6">
+      <div class="glass rounded-2xl p-5">
+        <h3 class="font-semibold mb-2">Google Regneark-oppsett (med navn + lærer-PIN)</h3>
+        <ol class="list-decimal pl-6 space-y-2">
+          <li>Lag et Google Regneark → fane <code>data</code> med kolonnene: <em>timestamp</em>, <em>name</em>, <em>id</em>, <em>date</em>, <em>pages</em>, <em>year</em>.</li>
+          <li>Utvidelser → Appscript (Apps Script) → lim inn skriptet under og endre <code>ADMIN_KEY</code> til din hemmelige PIN.</li>
+        </ol>
+        <pre class="bg-black/40 p-3 rounded-xl overflow-auto text-sm"><code>const SHEET = 'data';
+const ADMIN_KEY = '1234'; // ← BYTT TIL DIN HEMMELIGE PIN
+
+function doPost(e){
+  const { id, name, date, pages } = JSON.parse(e.postData.contents);
+  const d = new Date(date);
+  const year = d.getFullYear();
+  SpreadsheetApp.getActive().getSheetByName(SHEET)
+    .appendRow([new Date(), String(name||'').trim(), id, date, Number(pages||0), year]);
+  return ContentService.createTextOutput(JSON.stringify({ ok:true }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e){
+  const p = e.parameter || {};
+  const year = Number(p.year || new Date().getFullYear());
+  const sh = SpreadsheetApp.getActive().getSheetByName(SHEET);
+  const rows = sh.getDataRange().getValues().slice(1); // skip header
+
+  if (p.mode === 'byStudent'){
+    if ((p.key||'') !== ADMIN_KEY){
+      return ContentService.createTextOutput(JSON.stringify({ ok:false, error:'forbidden' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const map = new Map(); // name -> {sessions,total}
+    rows.forEach(r=>{
+      const [ts, name, id, date, pages, y] = r;
+      if (Number(y) === year){
+        const key = String(name||'Uten navn').trim();
+        if (!map.has(key)) map.set(key, { sessions:0, total:0 });
+        map.get(key).sessions += 1;
+        map.get(key).total += Number(pages||0);
+      }
+    });
+    const data = Array.from(map.entries()).map(([name, v])=>({ name, sessions:v.sessions, total:v.total }))
+      .sort((a,b)=> b.total - a.total);
+    return ContentService.createTextOutput(JSON.stringify({ ok:true, year, data }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  // default: class total only
+  const sum = rows.filter(r=>Number(r[5])===year).reduce((a,r)=>a+Number(r[4]||0),0);
+  return ContentService.createTextOutput(JSON.stringify({ ok:true, year, total: sum }))
+    .setMimeType(ContentService.MimeType.JSON);
+}</code></pre>
+        <ol start="3" class="list-decimal pl-6 space-y-2">
+          <li><strong>Publiser/Distribusjoner → Ny distribusjon</strong> → velg <em>Nettapp/Web app</em>.</li>
+          <li><em>Kjør som</em>: <strong>Meg</strong>. <em>Hvem har tilgang</em>: <strong>Alle med lenken</strong>.</li>
+          <li>Klikk <strong>Distribuer</strong> og godkjenn tillatelser. Kopier <strong>Web App URL</strong>.</li>
+          <li>Lim URL inn i feltet «Web App URL» på siden → «Lagre endepunkt».</li>
+          <li>Elever: navn → registrer → «Send mine tall». Lærer: PIN + år → «Hent elevliste».</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <!-- Navn-modal -->
+  <div id="nameModal" class="modal hidden">
+    <div class="glass rounded-2xl p-6 max-w-md w-full">
+      <h3 class="font-semibold text-lg">Skriv inn navnet ditt</h3>
+      <p class="muted text-sm mt-1">Dette lagres kun på din enhet og sendes bare til lærer-arket når du trykker «Send mine tall».</p>
+      <input id="nameModalInput" type="text" placeholder="Fornavn Etternavn" class="mt-3 w-full bg-white/5 rounded-xl px-3 py-2 border border-white/10">
+      <div class="mt-4 flex justify-end gap-2">
+        <button id="nameModalSave" class="btn btn-primary">Lagre navn</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="max-w-6xl mx-auto px-4 pb-10 pt-6 text-center muted text-sm">© <span id="yearSpan"></span> Leselogg. Navn er skjult for andre elever – kun lærer får oversikt via PIN.</footer>
+
+  <script>
+    const $ = s => document.querySelector(s);
+    const store = { get:(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}}, set:(k,v)=>localStorage.setItem(k,JSON.stringify(v)), del:k=>localStorage.removeItem(k) };
+
+    const todayISO = ()=> new Date().toISOString().slice(0,10);
+    const isoWeek = (date)=>{ const d=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())); const day=d.getUTCDay()||7; d.setUTCDate(d.getUTCDate()+4-day); const y=new Date(Date.UTC(d.getUTCFullYear(),0,1)); return {week:Math.ceil((((d-y)/86400000)+1)/7), year:d.getUTCFullYear()} };
+
+    function getEntries(){ return store.get('entries',[])}
+    function setEntries(a){ store.set('entries',a); render() }
+
+    // elements
+    const nameInput=$('#nameInput');
+    const saveNameBtn=$('#saveNameBtn');
+    const dateInput=$('#dateInput');
+    const pagesInput=$('#pagesInput');
+    const addBtn=$('#addBtn');
+    const tableBody=$('#tableBody');
+    const exportBtn=$('#exportBtn');
+    const importInput=$('#importInput');
+    const resetBtn=$('#resetBtn');
+    const helpBtn=$('#helpBtn');
+    const helpPanel=$('#helpPanel');
+
+    const endpointInput=$('#endpointInput');
+    const saveEndpointBtn=$('#saveEndpointBtn');
+    const pushBtn=$('#pushBtn');
+    const pullTotalBtn=$('#pullTotalBtn');
+    const classYear=$('#classYear');
+
+    const adminPinInput=$('#adminPinInput');
+    const adminYearInput=$('#adminYearInput');
+    const adminFetchBtn=$('#adminFetchBtn');
+    const adminTableBody=$('#adminTableBody');
+    const adminExportBtn=$('#adminExportBtn');
+
+    const nameModal=$('#nameModal');
+    const nameModalInput=$('#nameModalInput');
+    const nameModalSave=$('#nameModalSave');
+
+    // init
+    $('#yearSpan').textContent = new Date().getFullYear();
+    dateInput.value = todayISO();
+    nameInput.value = store.get('studentName','');
+    adminYearInput.value = new Date().getFullYear();
+    endpointInput.value = store.get('endpoint','') || '';
+
+    function ensureName(){
+      const n = (nameInput.value||'').trim();
+      if(!n){ nameModal.classList.remove('hidden'); nameModalInput.value=''; nameModalInput.focus(); return false; }
+      return true;
+    }
+
+    saveNameBtn.addEventListener('click', ()=>{ const n=(nameInput.value||'').trim(); if(!n){ alert('Skriv inn navnet ditt.'); return;} store.set('studentName',n); alert('Navn lagret.'); });
+    nameModalSave.addEventListener('click', ()=>{ const n=(nameModalInput.value||'').trim(); if(!n){ alert('Navn mangler.'); return;} nameInput.value=n; store.set('studentName',n); nameModal.classList.add('hidden'); alert('Navn lagret. Du kan nå registrere.'); });
+
+    addBtn.addEventListener('click', ()=>{
+      if(!ensureName()) return;
+      const date=dateInput.value; const pages=Number(pagesInput.value);
+      if(!date){ alert('Velg dato.'); return; }
+      if(!Number.isFinite(pages)||pages<0){ alert('Sider må være et ikke-negativt heltall.'); return; }
+      const arr=getEntries(); arr.push({date, pages:Math.floor(pages)}); setEntries(arr); pagesInput.value='';
+    });
+
+    tableBody.addEventListener('click',(e)=>{ const btn=e.target.closest('button[data-idx]'); if(!btn) return; const i=Number(btn.dataset.idx); const arr=getEntries(); arr.splice(i,1); setEntries(arr); });
+
+    exportBtn.addEventListener('click',()=>{
+      const name=store.get('studentName','');
+      const rows=[["name","date","pages"]].concat(getEntries().map(e=>[name,e.date,e.pages]));
+      const csv=rows.map(r=>r.join(',')).join('\n');
+      const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a'); a.href=url; a.download='leselogg.csv'; a.click(); URL.revokeObjectURL(url);
+    });
+
+    importInput.addEventListener('change',(evt)=>{
+      const f=evt.target.files?.[0]; if(!f) return; const r=new FileReader();
+      r.onload=()=>{ const txt=r.result.toString(); const lines=txt.split(/\r?\n/).filter(Boolean); const out=[]; const start=lines[0].toLowerCase().includes('pages')?1:0; for(let i=start;i<lines.length;i++){ const parts=lines[i].split(','); const date=parts.at(-2)||parts[0]; const pages=Number(parts.at(-1)); if(date && Number.isFinite(pages)) out.push({date:date.trim(), pages:Math.floor(pages)}); } setEntries(out); };
+      r.readAsText(f); evt.target.value='';
+    });
+
+    resetBtn.addEventListener('click',()=>{ if(confirm('Slette alle lokale registreringer og navn?')){ store.del('entries'); store.del('studentName'); location.reload(); }});
+
+    helpBtn.addEventListener('click',()=> helpPanel.classList.toggle('hidden'));
+
+    saveEndpointBtn.addEventListener('click',()=>{
+      const url=(endpointInput.value||'').trim();
+      if(url && !/^https?:\/\//.test(url)){ alert('Ugyldig URL.'); return;}
+      store.set('endpoint',url); alert('Endepunkt lagret.');
+    });
+
+    pushBtn.addEventListener('click', async ()=>{
+      if(!ensureName()) return;
+      const url=store.get('endpoint',''); if(!url){ alert('Legg inn Web App URL først.'); return; }
+      const id = store.get('studentId', null) || (crypto.getRandomValues(new Uint32Array(4)).join('-')); store.set('studentId', id);
+      const name=store.get('studentName',''); const payloads=getEntries().map(e=>({ id, name, date:e.date, pages:e.pages }));
+      try{ for(const p of payloads){ await fetch(url,{ method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(p) }); } alert('Sendt.'); }
+      catch{ alert('Kunne ikke sende til endepunktet.'); }
+    });
+
+    pullTotalBtn.addEventListener('click', async ()=>{
+      const url=store.get('endpoint',''); if(!url){ alert('Legg inn Web App URL først.'); return;}
+      const year=new Date().getFullYear();
+      try{ const res=await fetch(url+`?year=${year}`); const data=await res.json(); classYear.textContent=data?.total ?? '—'; }
+      catch{ classYear.textContent='—'; alert('Kunne ikke hente klassetotal.'); }
+    });
+
+    adminFetchBtn.addEventListener('click', async ()=>{
+      const url=store.get('endpoint',''); if(!url){ alert('Legg inn Web App URL først.'); return; }
+      const key=(adminPinInput.value||'').trim(); if(!key){ alert('Skriv PIN.'); return; }
+      const year=Number(adminYearInput.value)||new Date().getFullYear();
+      try{
+        const res=await fetch(url+`?mode=byStudent&year=${year}&key=${encodeURIComponent(key)}`);
+        const data=await res.json(); if(!data?.ok){ alert('Feil PIN / tilgang.'); return; }
+        const arr=data.data||[]; adminTableBody.innerHTML='';
+        arr.forEach(row=>{ const tr=document.createElement('tr'); tr.innerHTML=`<td class="px-3 py-2 bg-white/5 rounded-l-xl">${row.name}</td><td class="px-3 py-2 bg-white/5">${row.sessions}</td><td class="px-3 py-2 bg-white/5 rounded-r-xl">${row.total}</td>`; adminTableBody.appendChild(tr); });
+        adminExportBtn.onclick=()=>{ const rows=[["name","sessions","total"]].concat(arr.map(r=>[r.name,r.sessions,r.total])); const csv=rows.map(r=>r.join(',')).join('\n'); const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url2=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url2; a.download=`leselogg_elevliste_${year}.csv`; a.click(); URL.revokeObjectURL(url2); };
+      }catch{ alert('Kunne ikke hente elevliste.'); }
+    });
+
+    function render(){
+      const entries=getEntries().slice().sort((a,b)=> a.date.localeCompare(b.date));
+      const now=new Date(); const cy=now.getFullYear(); const cm=now.getMonth(); const {week:cw,year:wy}=isoWeek(now);
+      let yearSum=0, monthSum=0, weekSum=0, sessions=0; tableBody.innerHTML='';
+      entries.forEach((e,i)=>{ const d=new Date(e.date); const pages=Number(e.pages)||0; const {week:w,year:y}=isoWeek(d); if(d.getFullYear()===cy) yearSum+=pages; if(d.getFullYear()===cy && d.getMonth()===cm) monthSum+=pages; if(w===cw && y===wy) weekSum+=pages; if(pages>0) sessions++; const tr=document.createElement('tr'); tr.innerHTML=`<td class="px-3 py-2 bg-white/5 rounded-l-xl">${e.date}</td><td class="px-3 py-2 bg-white/5">${w}</td><td class="px-3 py-2 bg-white/5">${d.toLocaleDateString('nb-NO',{month:'long'})}</td><td class="px-3 py-2 bg-white/5">${pages}</td><td class="px-3 py-2 bg-white/5 rounded-r-xl text-right"><button data-idx="${i}" class="text-red-300">Slett</button></td>`; tableBody.appendChild(tr); });
+      $('#kpiYear').textContent=yearSum; $('#kpiMonth').textContent=monthSum; $('#kpiWeek').textContent=weekSum; $('#kpiSessions').textContent=sessions;
+    }
+
+    render();
+  </script>
+</body>
+</html>
